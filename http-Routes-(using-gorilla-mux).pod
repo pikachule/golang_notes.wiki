@@ -1,0 +1,34 @@
+<div class="highlight" style="background: #ffffff"><pre style="line-height: 125%"><span style="color: #999988; font-style: italic">// routes.go</span>
+<span style="font-weight: bold">package</span> main
+
+<span style="font-weight: bold">import</span> (
+	<span style="color: #bb8844">"fmt"</span>
+	<span style="color: #bb8844">"net/http"</span>
+
+	<span style="color: #bb8844">"github.com/gorilla/mux"</span>
+)
+
+<span style="font-weight: bold">func</span> main() {
+	userAges <span style="font-weight: bold">:=</span> <span style="font-weight: bold">map</span>[<span style="color: #445588; font-weight: bold">string</span>]<span style="color: #445588; font-weight: bold">int</span>{
+		<span style="color: #bb8844">"Alice"</span>:  <span style="color: #009999">25</span>,
+		<span style="color: #bb8844">"Bob"</span>:    <span style="color: #009999">30</span>,
+		<span style="color: #bb8844">"Claire"</span>: <span style="color: #009999">29</span>,
+	}
+
+	r <span style="font-weight: bold">:=</span> mux.NewRouter()
+	r.HandleFunc(<span style="color: #bb8844">"/users/{name}"</span>, <span style="font-weight: bold">func</span>(w http.ResponseWriter, r <span style="font-weight: bold">*</span>http.Request) {
+		vars <span style="font-weight: bold">:=</span> mux.Vars(r)
+		name <span style="font-weight: bold">:=</span> vars[<span style="color: #bb8844">"name"</span>]
+		age <span style="font-weight: bold">:=</span> userAges[name]
+
+		fmt.Fprintf(w, <span style="color: #bb8844">"%s is %d years old!"</span>, name, age)
+	}).Methods(<span style="color: #bb8844">"GET"</span>)
+
+	http.ListenAndServe(<span style="color: #bb8844">":8080"</span>, r)
+}
+</pre></div>
+
+<div class="highlight" style="background: #ffffff"><pre style="line-height: 125%"><span></span><span style="color: #555555">$</span> go run routes.go
+
+<span style="color: #555555">$</span> curl -s http://localhost:8080/users/Bob
+<span style="color: #888888">Bob is 30 years old!</span></pre></div>
