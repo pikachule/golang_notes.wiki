@@ -1,0 +1,22 @@
+```
+package main
+
+import (
+	"fmt"
+	"net/http"
+
+	"github.com/gorilla/mux"
+)
+
+func HomepageHandler(w http.ResponseWriter, r *http.Request) {
+	fmt.Fprintf(w, "%s", "hello world!")
+}
+
+func main() {
+	r := mux.NewRouter()
+	r.HandleFunc("/", HomepageHandler)
+	r.PathPrefix("/{file}").Handler(http.FileServer(http.Dir("F:\\go_workspaces\\public\\")))
+	http.ListenAndServe(":1234", r)
+	fmt.Println("it works!")
+}
+```
