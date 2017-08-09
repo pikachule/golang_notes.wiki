@@ -1,0 +1,249 @@
+<p>在<a href="http://www.malwarebytes.org/">Malwarebytes </a>我们经历了显著的增长，自从我一年前加入了硅谷的公司，一个主要的职责成了设计架构和开发一些系统来支持一个快速增长的信息安全公司和所有需要的设施来支持一个每天百万用户使用的产品。我在反病毒和反恶意软件行业的不同公司工作了12年，从而我知道由于我们每天处理大量的数据，这些系统是多么复杂。</p>
+<p>有趣的是，在过去的大约9年间，我参与的所有的web后端的开发通常是通过Ruby on Rails技术实现的。不要错怪我。我喜欢Ruby on Rails，并且我相信它是个令人惊讶的环境。但是一段时间后，你会开始以ruby的方式开始思考和设计系统，你会忘记，如果你可以利用多线程、并行、快速执行和小内存开销，软件架构本来应该是多么高效和简单。很多年期间，我是一个c/c++、Delphi和c#开发者，我刚开始意识到使用正确的工具可以把复杂的事情变得简单些。</p>
+<p>作为首席架构师，我不会很关心在互联网上的语言和框架战争。我相信效率、生产力。代码可维护性主要依赖于你如何把解决方案设计得很简单。</p>
+<h1><a id="user-content-问题" class="anchor" href="#问题" aria-hidden="true"><svg aria-hidden="true" class="octicon octicon-link" height="16" version="1.1" viewBox="0 0 16 16" width="16"><path fill-rule="evenodd" d="M4 9h1v1H4c-1.5 0-3-1.69-3-3.5S2.55 3 4 3h4c1.45 0 3 1.69 3 3.5 0 1.41-.91 2.72-2 3.25V8.59c.58-.45 1-1.27 1-2.09C10 5.22 8.98 4 8 4H4c-.98 0-2 1.22-2 2.5S3 9 4 9zm9-3h-1v1h1c1 0 2 1.22 2 2.5S13.98 12 13 12H9c-.98 0-2-1.22-2-2.5 0-.83.42-1.64 1-2.09V6.25c-1.09.53-2 1.84-2 3.25C6 11.31 7.55 13 9 13h4c1.45 0 3-1.69 3-3.5S14.5 6 13 6z"></path></svg></a>问题</h1>
+<p>当工作在我们的匿名遥测和分析系统中，我们的目标是可以处理来自于百万级别的终端的大量的POST请求。web处理服务可以接收包含了很多payload的集合的JSON数据，这些数据需要写入Amazon S3中。接下来，map-reduce系统可以操作这些数据。</p>
+<p>按照习惯，我们会调研服务层级架构，涉及的软件如下：</p>
+<ul>
+<li>Sidekiq</li>
+<li>Resque</li>
+<li>DelayedJob</li>
+<li>Elasticbeanstalk Worker Tier</li>
+<li>RabbitMQ</li>
+<li>and so on…</li>
+</ul>
+<p>搭建了2个不同的集群，一个提供web前端，另外一个提供后端处理，这样我们可以横向扩展后端服务的数量。</p>
+<p>但是，从刚开始，在 讨论阶段我们的团队就知道我们应该使用Go，因为我们看到这会潜在性地成为一个非常庞大（ large traffic）的系统。我已经使用了Go语言大约2年时间，我们开发了几个系统，但是很少会达到这样的负载（amount of load）。</p>
+<p>我们开始创建一些结构，定义从POST调用得到的web请求负载，还有一个上传到S3 budket的函数。</p>
+<div class="highlight highlight-source-go"><pre><span class="pl-k">type</span> <span class="pl-v">PayloadCollection</span> <span class="pl-k">struct</span> {
+    <span class="pl-v">WindowsVersion</span>  <span class="pl-k">string</span>    <span class="pl-s"><span class="pl-pds">`</span>json:"version"<span class="pl-pds">`</span></span>
+    <span class="pl-v">Token</span>           <span class="pl-k">string</span>    <span class="pl-s"><span class="pl-pds">`</span>json:"token"<span class="pl-pds">`</span></span>
+    <span class="pl-v">Payloads</span>        []<span class="pl-v">Payload</span> <span class="pl-s"><span class="pl-pds">`</span>json:"data"<span class="pl-pds">`</span></span>
+}
+
+<span class="pl-k">type</span> <span class="pl-v">Payload</span> <span class="pl-k">struct</span> {
+    <span class="pl-c"><span class="pl-c">//</span> [redacted]</span>
+}
+
+<span class="pl-k">func</span> <span class="pl-en">(<span class="pl-v">p</span> *<span class="pl-v">Payload</span>) <span class="pl-en">UploadToS3</span></span>() <span class="pl-v">error</span> {
+    <span class="pl-c"><span class="pl-c">//</span> the storageFolder method ensures that there are no name collision in</span>
+    <span class="pl-c"><span class="pl-c">//</span> case we get same timestamp in the key name</span>
+    <span class="pl-smi">storage_path</span> <span class="pl-k">:=</span> fmt.<span class="pl-c1">Sprintf</span>(<span class="pl-s"><span class="pl-pds">"</span><span class="pl-c1">%v</span>/<span class="pl-c1">%v</span><span class="pl-pds">"</span></span>, p.<span class="pl-smi">storageFolder</span>, time.<span class="pl-c1">Now</span>().<span class="pl-c1">UnixNano</span>())
+
+    <span class="pl-smi">bucket</span> <span class="pl-k">:=</span> S3Bucket
+
+    <span class="pl-smi">b</span> <span class="pl-k">:=</span> <span class="pl-c1">new</span>(bytes.<span class="pl-smi">Buffer</span>)
+    <span class="pl-smi">encodeErr</span> <span class="pl-k">:=</span> json.<span class="pl-c1">NewEncoder</span>(b).<span class="pl-c1">Encode</span>(payload)
+    <span class="pl-k">if</span> encodeErr != <span class="pl-c1">nil</span> {
+        <span class="pl-k">return</span> encodeErr
+    }
+
+    <span class="pl-c"><span class="pl-c">//</span> Everything we post to the S3 bucket should be marked 'private'</span>
+    <span class="pl-k">var</span> <span class="pl-smi">acl</span> = s3.<span class="pl-smi">Private</span>
+    <span class="pl-k">var</span> <span class="pl-smi">contentType</span> = <span class="pl-s"><span class="pl-pds">"</span>application/octet-stream<span class="pl-pds">"</span></span>
+
+    <span class="pl-k">return</span> bucket.<span class="pl-c1">PutReader</span>(storage_path, b, <span class="pl-c1">int64</span>(b.<span class="pl-c1">Len</span>()), contentType, acl, s3.<span class="pl-smi">Options</span>{})
+}</pre></div>
+<h1><a id="user-content-本地go-routines方法" class="anchor" href="#本地go-routines方法" aria-hidden="true"><svg aria-hidden="true" class="octicon octicon-link" height="16" version="1.1" viewBox="0 0 16 16" width="16"><path fill-rule="evenodd" d="M4 9h1v1H4c-1.5 0-3-1.69-3-3.5S2.55 3 4 3h4c1.45 0 3 1.69 3 3.5 0 1.41-.91 2.72-2 3.25V8.59c.58-.45 1-1.27 1-2.09C10 5.22 8.98 4 8 4H4c-.98 0-2 1.22-2 2.5S3 9 4 9zm9-3h-1v1h1c1 0 2 1.22 2 2.5S13.98 12 13 12H9c-.98 0-2-1.22-2-2.5 0-.83.42-1.64 1-2.09V6.25c-1.09.53-2 1.84-2 3.25C6 11.31 7.55 13 9 13h4c1.45 0 3-1.69 3-3.5S14.5 6 13 6z"></path></svg></a>本地Go routines方法</h1>
+<p>刚开始，我们采用了一个非常本地化的POST处理实现，仅仅尝试把发到简单go routine的job并行化：</p>
+<pre><code>func payloadHandler(w http.ResponseWriter, r *http.Request) {
+
+    if r.Method != "POST" {
+        w.WriteHeader(http.StatusMethodNotAllowed)
+        return
+    }
+
+    // Read the body into a string for json decoding
+    var content = &amp;PayloadCollection{}
+    err := json.NewDecoder(io.LimitReader(r.Body, MaxLength)).Decode(&amp;content)
+    if err != nil {
+        w.Header().Set("Content-Type", "application/json; charset=UTF-8")
+        w.WriteHeader(http.StatusBadRequest)
+        return
+    }
+
+    // Go through each payload and queue items individually to be posted to S3
+    for _, payload := range content.Payloads {
+        go payload.UploadToS3()   // &lt;----- DON'T DO THIS
+    }
+
+    w.WriteHeader(http.StatusOK)
+}
+</code></pre>
+<p>对于中小负载，这会对大多数的人适用，但是大规模下，这个方案会很快被证明不是很好用。我们期望的请求数，不在我们刚开始计划的数量级，当我们把第一个版本部署到生产环境上。我们完全低估了流量。</p>
+<p>上面的方案在很多地方很不好。没有办法控制我们产生的go routine的数量。由于我们收到了每分钟1百万的POST请求，这段代码很快就崩溃了。</p>
+<h1><a id="user-content-再次尝试" class="anchor" href="#再次尝试" aria-hidden="true"><svg aria-hidden="true" class="octicon octicon-link" height="16" version="1.1" viewBox="0 0 16 16" width="16"><path fill-rule="evenodd" d="M4 9h1v1H4c-1.5 0-3-1.69-3-3.5S2.55 3 4 3h4c1.45 0 3 1.69 3 3.5 0 1.41-.91 2.72-2 3.25V8.59c.58-.45 1-1.27 1-2.09C10 5.22 8.98 4 8 4H4c-.98 0-2 1.22-2 2.5S3 9 4 9zm9-3h-1v1h1c1 0 2 1.22 2 2.5S13.98 12 13 12H9c-.98 0-2-1.22-2-2.5 0-.83.42-1.64 1-2.09V6.25c-1.09.53-2 1.84-2 3.25C6 11.31 7.55 13 9 13h4c1.45 0 3-1.69 3-3.5S14.5 6 13 6z"></path></svg></a>再次尝试</h1>
+<p>我们需要找一个不同的方式。自开始我们就讨论过，  我们需要保持请求处理程序的生命周期很短，并且进程在后台产生。当然，这是你在Ruby on Rails的世界里必须要做的事情，否则你会阻塞在所有可用的工作 web处理器上，不管你是使用puma、unicore还是passenger（我们不要讨论JRuby这个话题）。然后我们需要利用常用的处理方案来做这些，比如Resque、 Sidekiq、 SQS等。这个列表会继续保留，因为有很多的方案可以实现这些。</p>
+<p>所以，第二次迭代，我们创建了一个缓冲channel，我们可以把job排队，然后把它们上传到S3。因为我们可以控制我们队列中的item最大值，我们有大量的内存来排列job，我们认为只要把job在channel里面缓冲就可以了。</p>
+<div class="highlight highlight-source-go"><pre><span class="pl-k">var</span> <span class="pl-smi">Queue</span> <span class="pl-k">chan</span> <span class="pl-v">Payload</span>
+
+<span class="pl-k">func</span> <span class="pl-en">init</span>() {
+    Queue = <span class="pl-c1">make</span>(<span class="pl-k">chan</span> Payload, MAX_QUEUE)
+}
+
+<span class="pl-k">func</span> <span class="pl-en">payloadHandler</span>(<span class="pl-v">w</span> <span class="pl-v">http</span>.<span class="pl-v">ResponseWriter</span>, <span class="pl-v">r</span> *<span class="pl-v">http</span>.<span class="pl-v">Request</span>) {
+    ...
+    <span class="pl-c"><span class="pl-c">//</span> Go through each payload and queue items individually to be posted to S3</span>
+    <span class="pl-k">for</span> <span class="pl-smi">_</span>, <span class="pl-smi">payload</span> <span class="pl-k">:=</span> <span class="pl-k">range</span> content.<span class="pl-smi">Payloads</span> {
+        Queue <span class="pl-k">&lt;-</span> payload
+    }
+    ...
+}</pre></div>
+<p>接下来，我们再从队列中取job，然后处理它们。我们使用类似于下面的代码：</p>
+<div class="highlight highlight-source-go"><pre><span class="pl-k">func</span> <span class="pl-en">StartProcessor</span>() {
+    <span class="pl-k">for</span> {
+        <span class="pl-k">select</span> {
+        <span class="pl-k">case</span> <span class="pl-smi">job</span> <span class="pl-k">:=</span> <span class="pl-k">&lt;-</span>Queue:
+            job.<span class="pl-smi">payload</span>.<span class="pl-c1">UploadToS3</span>()  <span class="pl-c"><span class="pl-c">//</span> &lt;-- STILL NOT GOOD</span>
+        }
+    }
+}</pre></div>
+<p>说实话，我不知道我们在想什么。这肯定是一个满是Red-Bulls的夜晚。这个方法不会带来什么改善，我们用了一个 有缺陷的缓冲队列并发，仅仅是把问题推迟了。我们的同步处理器同时仅仅会上传一个数据到S3，因为来到的请求远远大于单核处理器上传到S3的能力，我们的带缓冲channel很快达到了它的极限，然后阻塞了请求处理逻辑的queue更多item的能力。</p>
+<p>我们仅仅避免了问题，同时开始了我们的系统挂掉的倒计时。当部署了这个有缺陷的版本后，我们的延时保持在每分钟以常量增长。</p>
+<p><a href="https://raw.githubusercontent.com/itfanr/articles-about-golang/master/2016-10/1-1.png" target="_blank"><img src="https://raw.githubusercontent.com/itfanr/articles-about-golang/master/2016-10/1-1.png" alt="此处输入图片的描述" style="max-width:100%;"></a></p>
+<h1><a id="user-content-最好的解决方案" class="anchor" href="#最好的解决方案" aria-hidden="true"><svg aria-hidden="true" class="octicon octicon-link" height="16" version="1.1" viewBox="0 0 16 16" width="16"><path fill-rule="evenodd" d="M4 9h1v1H4c-1.5 0-3-1.69-3-3.5S2.55 3 4 3h4c1.45 0 3 1.69 3 3.5 0 1.41-.91 2.72-2 3.25V8.59c.58-.45 1-1.27 1-2.09C10 5.22 8.98 4 8 4H4c-.98 0-2 1.22-2 2.5S3 9 4 9zm9-3h-1v1h1c1 0 2 1.22 2 2.5S13.98 12 13 12H9c-.98 0-2-1.22-2-2.5 0-.83.42-1.64 1-2.09V6.25c-1.09.53-2 1.84-2 3.25C6 11.31 7.55 13 9 13h4c1.45 0 3-1.69 3-3.5S14.5 6 13 6z"></path></svg></a>最好的解决方案</h1>
+<p>我们讨论过在使用用Go channel时利用一种常用的模式，来创建一个二级channel系统，一个来queue job，另外一个来控制使用多少个worker来并发操作JobQueue。</p>
+<p>想法是，以一个恒定速率并行上传到S3，既不会导致机器崩溃也不好产生S3的连接错误。这样我们选择了创建一个Job/Worker模式。对于那些熟悉Java、C#等语言的开发者，可以把这种模式想象成利用channel以golang的方式来实现了一个worker线程池，作为一种替代。</p>
+<div class="highlight highlight-source-go"><pre><span class="pl-k">var</span> (
+    <span class="pl-v">MaxWorker</span> = os.<span class="pl-c1">Getenv</span>(<span class="pl-s"><span class="pl-pds">"</span>MAX_WORKERS<span class="pl-pds">"</span></span>)
+    <span class="pl-v">MaxQueue</span>  = os.<span class="pl-c1">Getenv</span>(<span class="pl-s"><span class="pl-pds">"</span>MAX_QUEUE<span class="pl-pds">"</span></span>)
+)
+
+<span class="pl-c"><span class="pl-c">//</span> Job represents the job to be run</span>
+<span class="pl-k">type</span> <span class="pl-v">Job</span> <span class="pl-k">struct</span> {
+    <span class="pl-v">Payload</span> <span class="pl-v">Payload</span>
+}
+
+<span class="pl-c"><span class="pl-c">//</span> A buffered channel that we can send work requests on.</span>
+<span class="pl-k">var</span> <span class="pl-smi">JobQueue</span> <span class="pl-k">chan</span> <span class="pl-v">Job</span>
+
+<span class="pl-c"><span class="pl-c">//</span> Worker represents the worker that executes the job</span>
+<span class="pl-k">type</span> <span class="pl-v">Worker</span> <span class="pl-k">struct</span> {
+    <span class="pl-v">WorkerPool</span>  <span class="pl-k">chan</span> <span class="pl-k">chan</span> <span class="pl-v">Job</span>
+    <span class="pl-v">JobChannel</span>  <span class="pl-k">chan</span> <span class="pl-v">Job</span>
+    quit        <span class="pl-k">chan</span> <span class="pl-k">bool</span>
+}
+
+<span class="pl-k">func</span> <span class="pl-en">NewWorker</span>(<span class="pl-v">workerPool</span> <span class="pl-v">chan</span> <span class="pl-v">chan</span> <span class="pl-v">Job</span>) <span class="pl-v">Worker</span> {
+    <span class="pl-k">return</span> Worker{
+        WorkerPool: workerPool,
+        JobChannel: <span class="pl-c1">make</span>(<span class="pl-k">chan</span> Job),
+        quit:       <span class="pl-c1">make</span>(<span class="pl-k">chan</span> <span class="pl-k">bool</span>)}
+}
+
+<span class="pl-c"><span class="pl-c">//</span> Start method starts the run loop for the worker, listening for a quit channel in</span>
+<span class="pl-c"><span class="pl-c">//</span> case we need to stop it</span>
+<span class="pl-k">func</span> <span class="pl-en">(<span class="pl-v">w</span> <span class="pl-v">Worker</span>) <span class="pl-en">Start</span></span>() {
+    <span class="pl-k">go</span> <span class="pl-k">func</span>() {
+        <span class="pl-k">for</span> {
+            <span class="pl-c"><span class="pl-c">//</span> register the current worker into the worker queue.</span>
+            w.<span class="pl-smi">WorkerPool</span> <span class="pl-k">&lt;-</span> w.<span class="pl-smi">JobChannel</span>
+
+            <span class="pl-k">select</span> {
+            <span class="pl-k">case</span> <span class="pl-smi">job</span> <span class="pl-k">:=</span> <span class="pl-k">&lt;-</span>w.<span class="pl-smi">JobChannel</span>:
+                <span class="pl-c"><span class="pl-c">//</span> we have received a work request.</span>
+                <span class="pl-k">if</span> <span class="pl-smi">err</span> <span class="pl-k">:=</span> job.<span class="pl-smi">Payload</span>.<span class="pl-c1">UploadToS3</span>(); err != <span class="pl-c1">nil</span> {
+                    log.<span class="pl-c1">Errorf</span>(<span class="pl-s"><span class="pl-pds">"</span>Error uploading to S3: <span class="pl-c1">%s</span><span class="pl-pds">"</span></span>, err.<span class="pl-c1">Error</span>())
+                }
+
+            <span class="pl-k">case</span> <span class="pl-k">&lt;-</span>w.<span class="pl-smi">quit</span>:
+                <span class="pl-c"><span class="pl-c">//</span> we have received a signal to stop</span>
+                <span class="pl-k">return</span>
+            }
+        }
+    }()
+}
+
+<span class="pl-c"><span class="pl-c">//</span> Stop signals the worker to stop listening for work requests.</span>
+<span class="pl-k">func</span> <span class="pl-en">(<span class="pl-v">w</span> <span class="pl-v">Worker</span>) <span class="pl-en">Stop</span></span>() {
+    <span class="pl-k">go</span> <span class="pl-k">func</span>() {
+        w.<span class="pl-smi">quit</span> <span class="pl-k">&lt;-</span> <span class="pl-c1">true</span>
+    }()
+}</pre></div>
+<p>我们已经修改了我们的web请求handler，用payload创建一个Job实例，然后发到JobQueue channel，以便于worker来获取。</p>
+<div class="highlight highlight-source-go"><pre><span class="pl-k">func</span> <span class="pl-en">payloadHandler</span>(<span class="pl-v">w</span> <span class="pl-v">http</span>.<span class="pl-v">ResponseWriter</span>, <span class="pl-v">r</span> *<span class="pl-v">http</span>.<span class="pl-v">Request</span>) {
+
+    <span class="pl-k">if</span> r.<span class="pl-smi">Method</span> != <span class="pl-s"><span class="pl-pds">"</span>POST<span class="pl-pds">"</span></span> {
+        w.<span class="pl-c1">WriteHeader</span>(http.<span class="pl-smi">StatusMethodNotAllowed</span>)
+        <span class="pl-k">return</span>
+    }
+
+    <span class="pl-c"><span class="pl-c">//</span> Read the body into a string for json decoding</span>
+    <span class="pl-k">var</span> <span class="pl-smi">content</span> = &amp;PayloadCollection{}
+    <span class="pl-smi">err</span> <span class="pl-k">:=</span> json.<span class="pl-c1">NewDecoder</span>(io.<span class="pl-c1">LimitReader</span>(r.<span class="pl-smi">Body</span>, MaxLength)).<span class="pl-c1">Decode</span>(&amp;content)
+    <span class="pl-k">if</span> err != <span class="pl-c1">nil</span> {
+        w.<span class="pl-c1">Header</span>().<span class="pl-c1">Set</span>(<span class="pl-s"><span class="pl-pds">"</span>Content-Type<span class="pl-pds">"</span></span>, <span class="pl-s"><span class="pl-pds">"</span>application/json; charset=UTF-8<span class="pl-pds">"</span></span>)
+        w.<span class="pl-c1">WriteHeader</span>(http.<span class="pl-smi">StatusBadRequest</span>)
+        <span class="pl-k">return</span>
+    }
+
+    <span class="pl-c"><span class="pl-c">//</span> Go through each payload and queue items individually to be posted to S3</span>
+    <span class="pl-k">for</span> <span class="pl-smi">_</span>, <span class="pl-smi">payload</span> <span class="pl-k">:=</span> <span class="pl-k">range</span> content.<span class="pl-smi">Payloads</span> {
+
+        <span class="pl-c"><span class="pl-c">//</span> let's create a job with the payload</span>
+        <span class="pl-smi">work</span> <span class="pl-k">:=</span> Job{Payload: payload}
+
+        <span class="pl-c"><span class="pl-c">//</span> Push the work onto the queue.</span>
+        JobQueue <span class="pl-k">&lt;-</span> work
+    }
+
+    w.<span class="pl-c1">WriteHeader</span>(http.<span class="pl-smi">StatusOK</span>)
+}</pre></div>
+<p>在web server初始化时，我们创建一个Dispatcher，然后调用Run()函数创建一个worker池子，然后开始监听JobQueue中的job。</p>
+<div class="highlight highlight-source-go"><pre><span class="pl-smi">dispatcher</span> <span class="pl-k">:=</span> <span class="pl-c1">NewDispatcher</span>(MaxWorker)
+dispatcher.<span class="pl-c1">Run</span>()</pre></div>
+<p>下面是dispatcher的实现代码：</p>
+<div class="highlight highlight-source-go"><pre><span class="pl-k">type</span> <span class="pl-v">Dispatcher</span> <span class="pl-k">struct</span> {
+    <span class="pl-c"><span class="pl-c">//</span> A pool of workers channels that are registered with the dispatcher</span>
+    <span class="pl-v">WorkerPool</span> <span class="pl-k">chan</span> <span class="pl-k">chan</span> <span class="pl-v">Job</span>
+}
+
+<span class="pl-k">func</span> <span class="pl-en">NewDispatcher</span>(<span class="pl-v">maxWorkers</span> <span class="pl-v">int</span>) *<span class="pl-v">Dispatcher</span> {
+    <span class="pl-smi">pool</span> <span class="pl-k">:=</span> <span class="pl-c1">make</span>(<span class="pl-k">chan</span> <span class="pl-k">chan</span> Job, maxWorkers)
+    <span class="pl-k">return</span> &amp;Dispatcher{WorkerPool: pool}
+}
+
+<span class="pl-k">func</span> <span class="pl-en">(<span class="pl-v">d</span> *<span class="pl-v">Dispatcher</span>) <span class="pl-en">Run</span></span>() {
+    <span class="pl-c"><span class="pl-c">//</span> starting n number of workers</span>
+    <span class="pl-k">for</span> <span class="pl-smi">i</span> <span class="pl-k">:=</span> <span class="pl-c1">0</span>; i &lt; d.<span class="pl-smi">maxWorkers</span>; i++ {
+        <span class="pl-smi">worker</span> <span class="pl-k">:=</span> <span class="pl-c1">NewWorker</span>(d.<span class="pl-smi">pool</span>)
+        worker.<span class="pl-c1">Start</span>()
+    }
+
+    <span class="pl-k">go</span> d.<span class="pl-c1">dispatch</span>()
+}
+
+<span class="pl-k">func</span> <span class="pl-en">(<span class="pl-v">d</span> *<span class="pl-v">Dispatcher</span>) <span class="pl-en">dispatch</span></span>() {
+    <span class="pl-k">for</span> {
+        <span class="pl-k">select</span> {
+        <span class="pl-k">case</span> <span class="pl-smi">job</span> <span class="pl-k">:=</span> <span class="pl-k">&lt;-</span>JobQueue:
+            <span class="pl-c"><span class="pl-c">//</span> a job request has been received</span>
+            <span class="pl-k">go</span> <span class="pl-k">func</span>(job Job) {
+                <span class="pl-c"><span class="pl-c">//</span> try to obtain a worker job channel that is available.</span>
+                <span class="pl-c"><span class="pl-c">//</span> this will block until a worker is idle</span>
+                <span class="pl-smi">jobChannel</span> <span class="pl-k">:=</span> <span class="pl-k">&lt;-</span>d.<span class="pl-smi">WorkerPool</span>
+
+                <span class="pl-c"><span class="pl-c">//</span> dispatch the job to the worker job channel</span>
+                jobChannel <span class="pl-k">&lt;-</span> job
+            }(job)
+        }
+    }
+}</pre></div>
+<p>注意到，我们提供了初始化并加入到池子的worker的最大数量。因为这个工程我们利用了Amazon Elasticbeanstalk带有的docker化的Go环境，所以我们常常会遵守<a href="http://12factor.net/">12-factor</a>方法论来配置我们的生成环境中的系统，我们从环境变了读取这些值。这种方式，我们控制worker的数量和JobQueue的大小，所以我们可以很快的改变这些值，而不需要重新部署集群。</p>
+<div class="highlight highlight-source-go"><pre><span class="pl-k">var</span> (
+    <span class="pl-v">MaxWorker</span> = os.<span class="pl-c1">Getenv</span>(<span class="pl-s"><span class="pl-pds">"</span>MAX_WORKERS<span class="pl-pds">"</span></span>)
+    <span class="pl-v">MaxQueue</span>  = os.<span class="pl-c1">Getenv</span>(<span class="pl-s"><span class="pl-pds">"</span>MAX_QUEUE<span class="pl-pds">"</span></span>)
+)</pre></div>
+<h1><a id="user-content-直接结果" class="anchor" href="#直接结果" aria-hidden="true"><svg aria-hidden="true" class="octicon octicon-link" height="16" version="1.1" viewBox="0 0 16 16" width="16"><path fill-rule="evenodd" d="M4 9h1v1H4c-1.5 0-3-1.69-3-3.5S2.55 3 4 3h4c1.45 0 3 1.69 3 3.5 0 1.41-.91 2.72-2 3.25V8.59c.58-.45 1-1.27 1-2.09C10 5.22 8.98 4 8 4H4c-.98 0-2 1.22-2 2.5S3 9 4 9zm9-3h-1v1h1c1 0 2 1.22 2 2.5S13.98 12 13 12H9c-.98 0-2-1.22-2-2.5 0-.83.42-1.64 1-2.09V6.25c-1.09.53-2 1.84-2 3.25C6 11.31 7.55 13 9 13h4c1.45 0 3-1.69 3-3.5S14.5 6 13 6z"></path></svg></a>直接结果</h1>
+<p>我们部署了之后，立马看到了延时降到微乎其微的数值，并未我们处理请求的能力提升很大。</p>
+<p><a href="https://raw.githubusercontent.com/itfanr/articles-about-golang/master/2016-10/1-2.png" target="_blank"><img src="https://raw.githubusercontent.com/itfanr/articles-about-golang/master/2016-10/1-2.png" alt="此处输入图片的描述" style="max-width:100%;"></a></p>
+<p>Elastic Load Balancers完全启动后，我们看到ElasticBeanstalk 应用服务于每分钟1百万请求。通常情况下在上午时间有几个小时，流量峰值超过每分钟一百万次。</p>
+<p>我们一旦部署了新的代码，服务器的数量从100台大幅 下降到大约20台。</p>
+<p><a href="https://raw.githubusercontent.com/itfanr/articles-about-golang/master/2016-10/1-3.png" target="_blank"><img src="https://raw.githubusercontent.com/itfanr/articles-about-golang/master/2016-10/1-3.png" alt="此处输入图片的描述" style="max-width:100%;"></a></p>
+<p>我们合理配置了我们的集群和自动均衡配置之后，我们可以把服务器的数量降至4x EC2 c4.Large实例，并且Elastic Auto-Scaling设置为如果CPU达到5分钟的90%利用率，我们就会产生新的实例。</p>
+<p><a href="https://raw.githubusercontent.com/itfanr/articles-about-golang/master/2016-10/1-4.png" target="_blank"><img src="https://raw.githubusercontent.com/itfanr/articles-about-golang/master/2016-10/1-4.png" alt="此处输入图片的描述" style="max-width:100%;"></a></p>
+<h1><a id="user-content-总结" class="anchor" href="#总结" aria-hidden="true"><svg aria-hidden="true" class="octicon octicon-link" height="16" version="1.1" viewBox="0 0 16 16" width="16"><path fill-rule="evenodd" d="M4 9h1v1H4c-1.5 0-3-1.69-3-3.5S2.55 3 4 3h4c1.45 0 3 1.69 3 3.5 0 1.41-.91 2.72-2 3.25V8.59c.58-.45 1-1.27 1-2.09C10 5.22 8.98 4 8 4H4c-.98 0-2 1.22-2 2.5S3 9 4 9zm9-3h-1v1h1c1 0 2 1.22 2 2.5S13.98 12 13 12H9c-.98 0-2-1.22-2-2.5 0-.83.42-1.64 1-2.09V6.25c-1.09.53-2 1.84-2 3.25C6 11.31 7.55 13 9 13h4c1.45 0 3-1.69 3-3.5S14.5 6 13 6z"></path></svg></a>总结</h1>
+<p>在我的书中，简单总是获胜。我们可以使用多队列、后台worker、复杂的部署设计一个复杂的系统，但是我们决定利用Elasticbeanstalk 的auto-scaling的能力和Go语言开箱即用的特性简化并发。</p>
+<p>我们仅仅用了4台机器，这并不是什么新鲜事了。可能它们还不如我的MacBook能力强大，但是却处理了每分钟1百万的写入到S3的请求。</p>
+<p>处理问题有正确的工具。当你的 Ruby on Rails 系统需要更强大的web handler时，可以考虑下ruby生态系统之外的技术，或许可以得到更简单但更强大的替代方案。</p>
+<p><a href="http://marcio.io/2015/07/handling-1-million-requests-per-minute-with-golang/">文章原文</a></p>
