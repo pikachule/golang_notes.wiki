@@ -1,0 +1,7 @@
+https://stackoverflow.com/questions/25214036/getting-invalid-operation-mymaptitle-type-interface-does-not-support-in
+<hr />
+<p>The data type here was the key. <code>mdi</code> was not actually a map, but an <code>interface{}</code>, which could be anything - a map, a string, an int. You need to cast it to a map first, or do the awkward <code>case</code> switch outlined in <a href="http://blog.golang.org/json-and-go">JSON and Go</a>.</p>
+
+<pre class="lang-golang prettyprint prettyprinted" style=""><code><span class="pln">mdi</span><span class="pun">,</span><span class="pln"> err </span><span class="pun">:=</span><span class="pln"> page</span><span class="pun">.</span><span class="typ">Metadata</span><span class="pun">()</span><span class="pln">
+md</span><span class="pun">,</span><span class="pln"> ok </span><span class="pun">:=</span><span class="pln"> mdi</span><span class="pun">.(</span><span class="pln">map</span><span class="pun">[</span><span class="kwd">string</span><span class="pun">]</span><span class="kwd">interface</span><span class="pun">{})</span><span class="pln">
+fmt</span><span class="pun">.</span><span class="typ">Println</span><span class="pun">(</span><span class="pln">md</span><span class="pun">[</span><span class="str">"title"</span><span class="pun">])</span></code></pre>
