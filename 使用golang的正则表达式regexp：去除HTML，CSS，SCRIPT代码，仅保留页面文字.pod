@@ -1,0 +1,48 @@
+<p>如下代码使用golang的正则表达式regexp：去除HTML，CSS，SCRIPT代码，仅保留页面文字</p>
+<pre class="prettyprint golang prettyprinted" style=""><span class="kwd">package</span><span class="pln"> main  
+
+</span><span class="kwd">import</span><span class="pln"> </span><span class="pun">(</span><span class="pln">  
+    </span><span class="str">"fmt"</span><span class="pln">  
+    </span><span class="str">"io/ioutil"</span><span class="pln">  
+    </span><span class="str">"net/http"</span><span class="pln">  
+    </span><span class="str">"regexp"</span><span class="pln">  
+    </span><span class="str">"strings"</span><span class="pln">  
+</span><span class="pun">)</span><span class="pln">  
+
+func main</span><span class="pun">()</span><span class="pln"> </span><span class="pun">{</span><span class="pln">  
+    resp</span><span class="pun">,</span><span class="pln"> err </span><span class="pun">:=</span><span class="pln"> http</span><span class="pun">.</span><span class="typ">Get</span><span class="pun">(</span><span class="str">"http://www.baidu.com"</span><span class="pun">)</span><span class="pln">  
+    </span><span class="com">// resp, err := http.Get("http://www.163.com")  </span><span class="pln">
+    </span><span class="kwd">if</span><span class="pln"> err </span><span class="pun">!=</span><span class="pln"> </span><span class="kwd">nil</span><span class="pln"> </span><span class="pun">{</span><span class="pln">  
+        fmt</span><span class="pun">.</span><span class="typ">Println</span><span class="pun">(</span><span class="str">"http get error."</span><span class="pun">)</span><span class="pln">  
+    </span><span class="pun">}</span><span class="pln">  
+    defer resp</span><span class="pun">.</span><span class="typ">Body</span><span class="pun">.</span><span class="typ">Close</span><span class="pun">()</span><span class="pln">  
+    body</span><span class="pun">,</span><span class="pln"> err </span><span class="pun">:=</span><span class="pln"> ioutil</span><span class="pun">.</span><span class="typ">ReadAll</span><span class="pun">(</span><span class="pln">resp</span><span class="pun">.</span><span class="typ">Body</span><span class="pun">)</span><span class="pln">  
+    </span><span class="kwd">if</span><span class="pln"> err </span><span class="pun">!=</span><span class="pln"> </span><span class="kwd">nil</span><span class="pln"> </span><span class="pun">{</span><span class="pln">  
+        fmt</span><span class="pun">.</span><span class="typ">Println</span><span class="pun">(</span><span class="str">"http read error"</span><span class="pun">)</span><span class="pln">  
+    </span><span class="pun">}</span><span class="pln">  
+
+    src </span><span class="pun">:=</span><span class="pln"> </span><span class="kwd">string</span><span class="pun">(</span><span class="pln">body</span><span class="pun">)</span><span class="pln">  
+
+    </span><span class="com">//将HTML标签全转换成小写  </span><span class="pln">
+    re</span><span class="pun">,</span><span class="pln"> _ </span><span class="pun">:=</span><span class="pln"> regexp</span><span class="pun">.</span><span class="typ">Compile</span><span class="pun">(</span><span class="str">"\\&lt;[\\S\\s]+?\\&gt;"</span><span class="pun">)</span><span class="pln">  
+    src </span><span class="pun">=</span><span class="pln"> re</span><span class="pun">.</span><span class="typ">ReplaceAllStringFunc</span><span class="pun">(</span><span class="pln">src</span><span class="pun">,</span><span class="pln"> strings</span><span class="pun">.</span><span class="typ">ToLower</span><span class="pun">)</span><span class="pln">  
+
+    </span><span class="com">//去除STYLE  </span><span class="pln">
+    re</span><span class="pun">,</span><span class="pln"> _ </span><span class="pun">=</span><span class="pln"> regexp</span><span class="pun">.</span><span class="typ">Compile</span><span class="pun">(</span><span class="str">"\\&lt;style[\\S\\s]+?\\&lt;/style\\&gt;"</span><span class="pun">)</span><span class="pln">  
+    src </span><span class="pun">=</span><span class="pln"> re</span><span class="pun">.</span><span class="typ">ReplaceAllString</span><span class="pun">(</span><span class="pln">src</span><span class="pun">,</span><span class="pln"> </span><span class="str">""</span><span class="pun">)</span><span class="pln">  
+
+    </span><span class="com">//去除SCRIPT  </span><span class="pln">
+    re</span><span class="pun">,</span><span class="pln"> _ </span><span class="pun">=</span><span class="pln"> regexp</span><span class="pun">.</span><span class="typ">Compile</span><span class="pun">(</span><span class="str">"\\&lt;script[\\S\\s]+?\\&lt;/script\\&gt;"</span><span class="pun">)</span><span class="pln">  
+    src </span><span class="pun">=</span><span class="pln"> re</span><span class="pun">.</span><span class="typ">ReplaceAllString</span><span class="pun">(</span><span class="pln">src</span><span class="pun">,</span><span class="pln"> </span><span class="str">""</span><span class="pun">)</span><span class="pln">  
+
+    </span><span class="com">//去除所有尖括号内的HTML代码，并换成换行符  </span><span class="pln">
+    re</span><span class="pun">,</span><span class="pln"> _ </span><span class="pun">=</span><span class="pln"> regexp</span><span class="pun">.</span><span class="typ">Compile</span><span class="pun">(</span><span class="str">"\\&lt;[\\S\\s]+?\\&gt;"</span><span class="pun">)</span><span class="pln">  
+    src </span><span class="pun">=</span><span class="pln"> re</span><span class="pun">.</span><span class="typ">ReplaceAllString</span><span class="pun">(</span><span class="pln">src</span><span class="pun">,</span><span class="pln"> </span><span class="str">"\n"</span><span class="pun">)</span><span class="pln">  
+
+    </span><span class="com">//去除连续的换行符  </span><span class="pln">
+    re</span><span class="pun">,</span><span class="pln"> _ </span><span class="pun">=</span><span class="pln"> regexp</span><span class="pun">.</span><span class="typ">Compile</span><span class="pun">(</span><span class="str">"\\s{2,}"</span><span class="pun">)</span><span class="pln">  
+    src </span><span class="pun">=</span><span class="pln"> re</span><span class="pun">.</span><span class="typ">ReplaceAllString</span><span class="pun">(</span><span class="pln">src</span><span class="pun">,</span><span class="pln"> </span><span class="str">"\n"</span><span class="pun">)</span><span class="pln">  
+
+    fmt</span><span class="pun">.</span><span class="typ">Println</span><span class="pun">(</span><span class="pln">strings</span><span class="pun">.</span><span class="typ">TrimSpace</span><span class="pun">(</span><span class="pln">src</span><span class="pun">))</span><span class="pln">  
+</span><span class="pun">}</span><span class="pln"> </span></pre>
+        
