@@ -1,0 +1,326 @@
+<p>英文原文链接:<a href="https://link.juejin.im?target=http%3A%2F%2Fwww.alexedwards.net%2Fblog%2Fmaking-and-using-middleware" target="_blank" rel="nofollow noopener noreferrer">www.alexedwards.net/blog/making…</a></p>
+    <p>当你正在构建一个Web应用程序有可能要运行许多（甚至全部）的HTTP请求一些共享功能,你可能想记录每一个request，gzip压缩的每个response，或者做一些繁重的处理或者缓存检查。</p>
+    <p>实现这个共享功能的一种方法是将其设置为中间件，他可以作为一个独立的程序，在正常的handlers处理之前。根本不需要重写代码：如果你想用一个中间件，就把它加上应用中；如果你改变主意了，去掉就好了。就这么简单。</p><!-- Crayon Syntax Highlighter v2.7.1 -->
+    <pre><code class="hljs dart">ServeMux =&gt; Middleware Handler =&gt; Application Handler</code>
+</pre>
+
+<p>这篇文章，我会给大家介绍怎么自己去实现一个自定义的middleware模式。以及通过使用第三方的中间件软件包的一些具体的实例。</p>
+<p>基本原则：</p>
+<p>在Go语言中实现和使用middleware是非常简单的。</p>
+<ul>
+    <li>使我们的中间件能搞满足 http.handlers 这个接口</li>
+    <li>建立一个 handlers 链，使其能够满足中间件的 handler 和 正常应用的 handler，并且能够注册到 http.ServeMux</li>
+</ul>
+<p>我来解释如何实现：</p>
+<p>首先你要知道go 的http handle，这里假设你是知道的</p><!-- Crayon Syntax Highlighter v2.7.1 -->
+<pre><code class="hljs go"><span class="hljs-function"><span class="hljs-keyword">func</span> <span class="hljs-title">messageHandler</span><span class="hljs-params">(message <span class="hljs-keyword">string</span>)</span> <span class="hljs-title">http</span>.<span class="hljs-title">Handler</span></span> {
+  <span class="hljs-keyword">return</span> http.HandlerFunc(<span class="hljs-function"><span class="hljs-keyword">func</span><span class="hljs-params">(w http.ResponseWriter, r *http.Request)</span></span> {
+    w.Write([]<span class="hljs-keyword">byte</span>(message)
+  })
+}</code>
+</pre>
+
+<p>这上面这个代码片段里面我们的逻辑很简单只是一个简单的 w.Write()&nbsp;然后我们使用 http.HandlerFunc 适配器来转化这个闭包，并返回。</p>
+<p>我们可以使用一个相同的方法来创建一个 handler 链。可以使用&nbsp;handler 代替参数 string 传进闭包，然后把控制 handler&nbsp;给传进来的 handler，并且调用 ServeHTTP() 方法。</p>
+<p>这给了我们一个完整的模式构建中间件：</p><!-- Crayon Syntax Highlighter v2.7.1 -->
+<pre><code class="hljs go"><span class="hljs-function"><span class="hljs-keyword">func</span> <span class="hljs-title">exampleMiddleware</span><span class="hljs-params">(next http.Handler)</span> <span class="hljs-title">http</span>.<span class="hljs-title">Handler</span></span> {
+  <span class="hljs-keyword">return</span> http.HandlerFunc(<span class="hljs-function"><span class="hljs-keyword">func</span><span class="hljs-params">(w http.ResponseWriter, r *http.Request)</span></span> {
+    <span class="hljs-comment">// Our middleware logic goes here...</span>
+    next.ServeHTTP(w, r)
+  })
+}</code>
+</pre>
+
+<p>你注意到这个中间件有一个这样的函数结构 func(http.Handler) http.Handler 。它接受一个 handler 作为参数，并且返回一个 handler。这里有两个很有用的原因：</p>
+<ul>
+    <li>因为这个函数返回一个句柄可以直接供中间件注册</li>
+    <li>我们可以建立任意长度的 handler 链来通过中间件的方法互相嵌套</li>
+</ul>
+<p>比如：</p><!-- Crayon Syntax Highlighter v2.7.1 -->
+<pre><code class="hljs less">http<span class="hljs-selector-class">.Handle</span>(<span class="hljs-string">"/"</span>, middlewareOne(middlewareTwo(finalHandler)))</code>
+</pre>
+
+<p>控制流说明：</p>
+<p>让我们来看一个带有多个中间件的例子，并且把日志输出到控制台：</p><!-- Crayon Syntax Highlighter v2.7.1 -->
+<pre><code class="hljs go"><span class="hljs-keyword">package</span> main
+
+<span class="hljs-keyword">import</span> (
+  <span class="hljs-string">"log"</span>
+  <span class="hljs-string">"net/http"</span>
+)
+
+<span class="hljs-function"><span class="hljs-keyword">func</span> <span class="hljs-title">middlewareOne</span><span class="hljs-params">(next http.Handler)</span> <span class="hljs-title">http</span>.<span class="hljs-title">Handler</span></span> {
+  <span class="hljs-keyword">return</span> http.HandlerFunc(<span class="hljs-function"><span class="hljs-keyword">func</span><span class="hljs-params">(w http.ResponseWriter, r *http.Request)</span></span> {
+    log.Println(<span class="hljs-string">"Executing middlewareOne"</span>)
+    next.ServeHTTP(w, r)
+    log.Println(<span class="hljs-string">"Executing middlewareOne again"</span>)
+  })
+}
+
+<span class="hljs-function"><span class="hljs-keyword">func</span> <span class="hljs-title">middlewareTwo</span><span class="hljs-params">(next http.Handler)</span> <span class="hljs-title">http</span>.<span class="hljs-title">Handler</span></span> {
+  <span class="hljs-keyword">return</span> http.HandlerFunc(<span class="hljs-function"><span class="hljs-keyword">func</span><span class="hljs-params">(w http.ResponseWriter, r *http.Request)</span></span> {
+    log.Println(<span class="hljs-string">"Executing middlewareTwo"</span>)
+    <span class="hljs-keyword">if</span> r.URL.Path != <span class="hljs-string">"/"</span> {
+      <span class="hljs-keyword">return</span>
+    }
+    next.ServeHTTP(w, r)
+    log.Println(<span class="hljs-string">"Executing middlewareTwo again"</span>)
+  })
+}
+
+<span class="hljs-function"><span class="hljs-keyword">func</span> <span class="hljs-title">final</span><span class="hljs-params">(w http.ResponseWriter, r *http.Request)</span></span> {
+  log.Println(<span class="hljs-string">"Executing finalHandler"</span>)
+  w.Write([]<span class="hljs-keyword">byte</span>(<span class="hljs-string">"OK"</span>))
+}
+
+<span class="hljs-function"><span class="hljs-keyword">func</span> <span class="hljs-title">main</span><span class="hljs-params">()</span></span> {
+  finalHandler := http.HandlerFunc(final)
+
+  http.Handle(<span class="hljs-string">"/"</span>, middlewareOne(middlewareTwo(finalHandler)))
+  http.ListenAndServe(<span class="hljs-string">":3000"</span>, <span class="hljs-literal">nil</span>)
+}</code>
+</pre>
+
+<p>然后我们执行 go run main.go 在浏览器打开http://localhost:3000。 你会看到下面的输出。</p>
+<p><a href="https://link.juejin.im?target=https%3A%2F%2Fdn-xiequan.qbox.me%2Fwp-content%2Fuploads%2F2015%2F12%2F4626AADF-4508-4094-B16B-59356D45FB55.jpg" rel="nofollow noopener noreferrer" target="_blank"><img alt="4626AADF-4508-4094-B16B-59356D45FB55" class="aligncenter size-medium wp-image-799" sizes="(max-width: 640px) 100vw, 640px" src="https://dn-xiequan.qbox.me/wp-content/uploads/2015/12/4626AADF-4508-4094-B16B-59356D45FB55-640x210.jpg?imageView2/0/w/1280/h/960" srcset="https://dn-xiequan.qbox.me/wp-content/uploads/2015/12/4626AADF-4508-4094-B16B-59356D45FB55-640x210.jpg 640w, https://dn-xiequan.qbox.me/wp-content/uploads/2015/12/4626AADF-4508-4094-B16B-59356D45FB55-768x252.jpg 768w, https://dn-xiequan.qbox.me/wp-content/uploads/2015/12/4626AADF-4508-4094-B16B-59356D45FB55-1200x394.jpg 1200w, https://dn-xiequan.qbox.me/wp-content/uploads/2015/12/4626AADF-4508-4094-B16B-59356D45FB55.jpg 1272w" style="" width="640" height="210"></a></p>
+<p>我们能够很清楚的看到handle的流程控制。我们嵌套他们的返回顺序。我们可以通过中间件中得 return 随时停止handle链的控制。</p>
+<p>在上面的代码中我们在<code>middlewareTwo</code> function包含了retrun 语句。我们在浏览器中打开http://localhost:3000/foo，我们会看到。</p><!-- Crayon Syntax Highlighter v2.7.1 -->
+<pre><code class="hljs">2015/12/19 04:21:57 Executing middlewareOne
+2015/12/19 04:21:57 Executing middlewareTwo
+2015/12/19 04:21:57 Executing middlewareOne again
+2015/12/19 04:21:57 Executing middlewareOne
+2015/12/19 04:21:57 Executing middlewareTwo
+2015/12/19 04:21:57 Executing middlewareOne again</code>
+</pre>
+
+<p>我们实现一个真实的项目的示例：</p>
+<p>我们实现一个判断请求是不是XMl的功能，我们要实现一个中间件。用来检查的请求体的存在。检查请求体，以确保它是XML。如果其中检查失败，我希望我们的中间件输出错误信息然后终止我们的handle处理。</p><!-- Crayon Syntax Highlighter v2.7.1 -->
+<pre><code class="hljs go"><span class="hljs-keyword">package</span> main
+
+<span class="hljs-keyword">import</span> (
+  <span class="hljs-string">"bytes"</span>
+  <span class="hljs-string">"net/http"</span>
+)
+
+<span class="hljs-function"><span class="hljs-keyword">func</span> <span class="hljs-title">enforceXMLHandler</span><span class="hljs-params">(next http.Handler)</span> <span class="hljs-title">http</span>.<span class="hljs-title">Handler</span></span> {
+  <span class="hljs-keyword">return</span> http.HandlerFunc(<span class="hljs-function"><span class="hljs-keyword">func</span><span class="hljs-params">(w http.ResponseWriter, r *http.Request)</span></span> {
+    <span class="hljs-comment">// Check for a request body</span>
+    <span class="hljs-keyword">if</span> r.ContentLength == <span class="hljs-number">0</span> {
+      http.Error(w, http.StatusText(<span class="hljs-number">400</span>), <span class="hljs-number">400</span>)
+      <span class="hljs-keyword">return</span>
+    }
+    <span class="hljs-comment">// Check its MIME type</span>
+    buf := <span class="hljs-built_in">new</span>(bytes.Buffer)
+    buf.ReadFrom(r.Body)
+    <span class="hljs-keyword">if</span> http.DetectContentType(buf.Bytes()) != <span class="hljs-string">"text/xml; charset=utf-8"</span> {
+      http.Error(w, http.StatusText(<span class="hljs-number">415</span>), <span class="hljs-number">415</span>)
+      <span class="hljs-keyword">return</span>
+    }
+    next.ServeHTTP(w, r)
+  })
+}
+
+<span class="hljs-function"><span class="hljs-keyword">func</span> <span class="hljs-title">main</span><span class="hljs-params">()</span></span> {
+  finalHandler := http.HandlerFunc(final)
+
+  http.Handle(<span class="hljs-string">"/"</span>, enforceXMLHandler(finalHandler))
+  http.ListenAndServe(<span class="hljs-string">":3000"</span>, <span class="hljs-literal">nil</span>)
+}
+
+<span class="hljs-function"><span class="hljs-keyword">func</span> <span class="hljs-title">final</span><span class="hljs-params">(w http.ResponseWriter, r *http.Request)</span></span> {
+  w.Write([]<span class="hljs-keyword">byte</span>(<span class="hljs-string">"OK"</span>))
+}</code>
+</pre>
+
+<p>为了检验我们的中间件是否实现了这个功能，我们首先创建一个XML文件。</p><!-- Crayon Syntax Highlighter v2.7.1 -->
+<pre><code class="hljs xml">$ cat &gt; books.xml
+<span class="php"><span class="hljs-meta">&lt;?</span>xml version=<span class="hljs-string">"1.0"</span><span class="hljs-meta">?&gt;</span></span>
+<span class="hljs-tag">&lt;<span class="hljs-name">books</span>&gt;</span>
+  <span class="hljs-tag">&lt;<span class="hljs-name">book</span>&gt;</span>
+    <span class="hljs-tag">&lt;<span class="hljs-name">author</span>&gt;</span>H. G. Wells<span class="hljs-tag">&lt;/<span class="hljs-name">author</span>&gt;</span>
+    <span class="hljs-tag">&lt;<span class="hljs-name">title</span>&gt;</span>The Time Machine<span class="hljs-tag">&lt;/<span class="hljs-name">title</span>&gt;</span>
+    <span class="hljs-tag">&lt;<span class="hljs-name">price</span>&gt;</span>8.50<span class="hljs-tag">&lt;/<span class="hljs-name">price</span>&gt;</span>
+  <span class="hljs-tag">&lt;/<span class="hljs-name">book</span>&gt;</span>
+<span class="hljs-tag">&lt;/<span class="hljs-name">books</span>&gt;</span></code>
+</pre>
+
+<p>然后通过使用cURL来进行模拟请求：</p><!-- Crayon Syntax Highlighter v2.7.1 -->
+<pre><code class="hljs dart">$ curl -i localhost:<span class="hljs-number">3000</span>
+HTTP/<span class="hljs-number">1.1</span> <span class="hljs-number">400</span> Bad Request
+Content-<span class="hljs-built_in">Type</span>: text/plain; charset=utf<span class="hljs-number">-8</span>
+Content-Length: <span class="hljs-number">12</span>
+
+Bad Request
+$ curl -i -d <span class="hljs-string">"This is not XML"</span> localhost:<span class="hljs-number">3000</span>
+HTTP/<span class="hljs-number">1.1</span> <span class="hljs-number">415</span> Unsupported Media <span class="hljs-built_in">Type</span>
+Content-<span class="hljs-built_in">Type</span>: text/plain; charset=utf<span class="hljs-number">-8</span>
+Content-Length: <span class="hljs-number">23</span>
+
+Unsupported Media <span class="hljs-built_in">Type</span>
+$ curl -i -d <span class="hljs-meta">@books</span>.xml localhost:<span class="hljs-number">3000</span>
+HTTP/<span class="hljs-number">1.1</span> <span class="hljs-number">200</span> OK
+Date: Fri, <span class="hljs-number">17</span> Oct <span class="hljs-number">2014</span> <span class="hljs-number">13</span>:<span class="hljs-number">42</span>:<span class="hljs-number">10</span> GMT
+Content-Length: <span class="hljs-number">2</span>
+Content-<span class="hljs-built_in">Type</span>: text/plain; charset=utf<span class="hljs-number">-8</span>
+
+OK</code>
+</pre>
+
+<p>接下来给大家介绍一下第三方中间件的使用：</p>
+<p>秉承不造轮子的原则，其实在Github上有很多实现了一些功能的中间件。比如这里给大家介绍2个基础验证的中间件<a href="https://link.juejin.im?target=http%3A%2F%2Felithrar.github.io%2Farticle%2Fhttpauth-basic-auth-for-go%2F" target="_blank" rel="nofollow noopener noreferrer">goji/httpauth</a>和Gorilla’s&nbsp;<a href="https://link.juejin.im?target=http%3A%2F%2Fwww.gorillatoolkit.org%2Fpkg%2Fhandlers%23LoggingHandler" target="_blank" rel="nofollow noopener noreferrer">LoggingHandler</a></p>
+<p>首先我们需要引入第三方包</p><!-- Crayon Syntax Highlighter v2.7.1 -->
+<pre><code class="hljs dart">$ go <span class="hljs-keyword">get</span> github.com/goji/httpauth</code>
+</pre>
+
+<p></p><!-- Crayon Syntax Highlighter v2.7.1 -->
+<pre><code class="hljs go"><span class="hljs-keyword">package</span> main
+
+<span class="hljs-keyword">import</span> (
+  <span class="hljs-string">"github.com/goji/httpauth"</span>
+  <span class="hljs-string">"net/http"</span>
+)
+
+<span class="hljs-function"><span class="hljs-keyword">func</span> <span class="hljs-title">main</span><span class="hljs-params">()</span></span> {
+  finalHandler := http.HandlerFunc(final)
+  authHandler := httpauth.SimpleBasicAuth(<span class="hljs-string">"username"</span>, <span class="hljs-string">"password"</span>)
+
+  http.Handle(<span class="hljs-string">"/"</span>, authHandler(finalHandler))
+  http.ListenAndServe(<span class="hljs-string">":3000"</span>, <span class="hljs-literal">nil</span>)
+}
+
+<span class="hljs-function"><span class="hljs-keyword">func</span> <span class="hljs-title">final</span><span class="hljs-params">(w http.ResponseWriter, r *http.Request)</span></span> {
+  w.Write([]<span class="hljs-keyword">byte</span>(<span class="hljs-string">"OK"</span>))
+}</code>
+</pre>
+
+<p>如果你运行这个例子，你应该得到你所期望的有效和无效的凭证响应</p><!-- Crayon Syntax Highlighter v2.7.1 -->
+<pre><code class="hljs dart">$ curl -i username:password<span class="hljs-meta">@localhost</span>:<span class="hljs-number">3000</span>
+HTTP/<span class="hljs-number">1.1</span> <span class="hljs-number">200</span> OK
+Content-Length: <span class="hljs-number">2</span>
+Content-<span class="hljs-built_in">Type</span>: text/plain; charset=utf<span class="hljs-number">-8</span>
+
+OK
+$ curl -i username:wrongpassword<span class="hljs-meta">@localhost</span>:<span class="hljs-number">3000</span>
+HTTP/<span class="hljs-number">1.1</span> <span class="hljs-number">401</span> Unauthorized
+Content-<span class="hljs-built_in">Type</span>: text/plain; charset=utf<span class="hljs-number">-8</span>
+Www-Authenticate: Basic realm=<span class="hljs-string">""</span>Restricted<span class="hljs-string">""</span>
+Content-Length: <span class="hljs-number">13</span>
+
+Unauthorized</code>
+</pre>
+
+<p>Gorilla’s LoggingHandler和<a href="https://link.juejin.im?target=http%3A%2F%2Fhttpd.apache.org%2Fdocs%2F1.3%2Flogs.html%23common" target="_blank" rel="nofollow noopener noreferrer">Apache-style logs</a>有一些区别</p>
+<p>以下是我们在其中写入日志到server.log文件一个简单的例子：</p>
+<p>首先还是引入第三包</p><!-- Crayon Syntax Highlighter v2.7.1 -->
+<pre><code class="hljs dart">go <span class="hljs-keyword">get</span> github.com/gorilla/handlers</code>
+</pre>
+
+<p></p><!-- Crayon Syntax Highlighter v2.7.1 -->
+<pre><code class="hljs go"><span class="hljs-keyword">package</span> main
+
+<span class="hljs-keyword">import</span> (
+  <span class="hljs-string">"github.com/gorilla/handlers"</span>
+  <span class="hljs-string">"net/http"</span>
+  <span class="hljs-string">"os"</span>
+)
+
+<span class="hljs-function"><span class="hljs-keyword">func</span> <span class="hljs-title">main</span><span class="hljs-params">()</span></span> {
+  finalHandler := http.HandlerFunc(final)
+
+  logFile, err := os.OpenFile(<span class="hljs-string">"server.log"</span>, os.O_WRONLY|os.O_CREATE|os.O_APPEND, <span class="hljs-number">0666</span>)
+  <span class="hljs-keyword">if</span> err != <span class="hljs-literal">nil</span> {
+    <span class="hljs-built_in">panic</span>(err)
+  }
+
+  http.Handle(<span class="hljs-string">"/"</span>, handlers.LoggingHandler(logFile, finalHandler))
+  http.ListenAndServe(<span class="hljs-string">":3000"</span>, <span class="hljs-literal">nil</span>)
+}
+
+<span class="hljs-function"><span class="hljs-keyword">func</span> <span class="hljs-title">final</span><span class="hljs-params">(w http.ResponseWriter, r *http.Request)</span></span> {
+  w.Write([]<span class="hljs-keyword">byte</span>(<span class="hljs-string">"OK"</span>))
+}</code>
+</pre>
+
+<p>在一个简单的情况下，这样我们的代码是相当清楚的。但是，如果我们想用LoggingHandler作为一个更大的中间件链中的一部分会发生什么？我们可以很容易地结束了一个声明，看起来像这样：</p><!-- Crayon Syntax Highlighter v2.7.1 -->
+<pre><code class="hljs bash">http.Handle(<span class="hljs-string">"/"</span>, handlers.LoggingHandler(<span class="hljs-built_in">log</span>File, authHandler(enforceXMLHandler(finalHandler))))</code>
+</pre>
+
+<p>不过这看起来太糟糕了。</p>
+<p>我们可以通过创建一个构造函数打来整理一下我们给它取名为(myLoggingHandler)</p>
+<p>和signature&nbsp;<code>func(http.Handler) http.Handler</code>.这样就会是我们的代码更加整洁和可读性：</p><!-- Crayon Syntax Highlighter v2.7.1 -->
+<pre><code class="hljs go"><span class="hljs-function"><span class="hljs-keyword">func</span> <span class="hljs-title">myLoggingHandler</span><span class="hljs-params">(h http.Handler)</span> <span class="hljs-title">http</span>.<span class="hljs-title">Handler</span></span> {
+  logFile, err := os.OpenFile(<span class="hljs-string">"server.log"</span>, os.O_WRONLY|os.O_CREATE|os.O_APPEND, <span class="hljs-number">0666</span>)
+  <span class="hljs-keyword">if</span> err != <span class="hljs-literal">nil</span> {
+    <span class="hljs-built_in">panic</span>(err)
+  }
+  <span class="hljs-keyword">return</span> handlers.LoggingHandler(logFile, h)
+}
+
+<span class="hljs-function"><span class="hljs-keyword">func</span> <span class="hljs-title">main</span><span class="hljs-params">()</span></span> {
+  finalHandler := http.HandlerFunc(final)
+
+  http.Handle(<span class="hljs-string">"/"</span>, myLoggingHandler(finalHandler))
+  http.ListenAndServe(<span class="hljs-string">":3000"</span>, <span class="hljs-literal">nil</span>)
+}</code>
+</pre>
+
+<p></p><!-- Crayon Syntax Highlighter v2.7.1 -->
+<pre><code class="hljs cpp">$ cat server.<span class="hljs-built_in">log</span>
+<span class="hljs-number">127.0</span><span class="hljs-number">.0</span><span class="hljs-number">.1</span> - - [<span class="hljs-number">21</span>/Oct/<span class="hljs-number">2014</span>:<span class="hljs-number">18</span>:<span class="hljs-number">56</span>:<span class="hljs-number">43</span> +<span class="hljs-number">0100</span>] <span class="hljs-string">"GET / HTTP/1.1"</span> <span class="hljs-number">200</span> <span class="hljs-number">2</span>
+<span class="hljs-number">127.0</span><span class="hljs-number">.0</span><span class="hljs-number">.1</span> - - [<span class="hljs-number">21</span>/Oct/<span class="hljs-number">2014</span>:<span class="hljs-number">18</span>:<span class="hljs-number">56</span>:<span class="hljs-number">36</span> +<span class="hljs-number">0100</span>] <span class="hljs-string">"POST / HTTP/1.1"</span> <span class="hljs-number">200</span> <span class="hljs-number">2</span>
+<span class="hljs-number">127.0</span><span class="hljs-number">.0</span><span class="hljs-number">.1</span> - - [<span class="hljs-number">21</span>/Oct/<span class="hljs-number">2014</span>:<span class="hljs-number">18</span>:<span class="hljs-number">56</span>:<span class="hljs-number">43</span> +<span class="hljs-number">0100</span>] <span class="hljs-string">"PUT / HTTP/1.1"</span> <span class="hljs-number">200</span> <span class="hljs-number">2</span></code>
+</pre>
+
+<p>这里还有一个比较完整结构的中间件使用的示例：</p><!-- Crayon Syntax Highlighter v2.7.1 -->
+<pre><code class="hljs go"><span class="hljs-keyword">package</span> main
+
+<span class="hljs-keyword">import</span> (
+    <span class="hljs-string">"bytes"</span>
+    <span class="hljs-string">"github.com/goji/httpauth"</span>
+    <span class="hljs-string">"github.com/gorilla/handlers"</span>
+    <span class="hljs-string">"net/http"</span>
+    <span class="hljs-string">"os"</span>
+)
+
+<span class="hljs-function"><span class="hljs-keyword">func</span> <span class="hljs-title">enforceXMLHandler</span><span class="hljs-params">(next http.Handler)</span> <span class="hljs-title">http</span>.<span class="hljs-title">Handler</span></span> {
+    <span class="hljs-keyword">return</span> http.HandlerFunc(<span class="hljs-function"><span class="hljs-keyword">func</span><span class="hljs-params">(w http.ResponseWriter, r *http.Request)</span></span> {
+        <span class="hljs-keyword">if</span> r.ContentLength == <span class="hljs-number">0</span> {
+            http.Error(w, http.StatusText(<span class="hljs-number">400</span>), <span class="hljs-number">400</span>)
+            <span class="hljs-keyword">return</span>
+        }
+
+        buf := <span class="hljs-built_in">new</span>(bytes.Buffer)
+        buf.ReadFrom(r.Body)
+        <span class="hljs-keyword">if</span> http.DetectContentType(buf.Bytes()) != <span class="hljs-string">"text/xml; charset=utf-8"</span> {
+            http.Error(w, http.StatusText(<span class="hljs-number">415</span>), <span class="hljs-number">415</span>)
+            <span class="hljs-keyword">return</span>
+        }
+
+        next.ServeHTTP(w, r)
+    })
+}
+
+<span class="hljs-function"><span class="hljs-keyword">func</span> <span class="hljs-title">myLoggingHandler</span><span class="hljs-params">(h http.Handler)</span> <span class="hljs-title">http</span>.<span class="hljs-title">Handler</span></span> {
+    logFile, err := os.OpenFile(<span class="hljs-string">"server.log"</span>, os.O_RDWR|os.O_CREATE|os.O_APPEND, <span class="hljs-number">0666</span>)
+    <span class="hljs-keyword">if</span> err != <span class="hljs-literal">nil</span> {
+        <span class="hljs-built_in">panic</span>(err)
+    }
+    <span class="hljs-keyword">return</span> handlers.LoggingHandler(logFile, h)
+}
+
+<span class="hljs-function"><span class="hljs-keyword">func</span> <span class="hljs-title">main</span><span class="hljs-params">()</span></span> {
+    indexHandler := http.HandlerFunc(index)
+    authHandler := httpauth.SimpleBasicAuth(<span class="hljs-string">"username"</span>, <span class="hljs-string">"password"</span>)
+
+    http.Handle(<span class="hljs-string">"/"</span>, myLoggingHandler(authHandler(enforceXMLHandler(indexHandler))))
+    http.ListenAndServe(<span class="hljs-string">":3000"</span>, <span class="hljs-literal">nil</span>)
+}
+
+<span class="hljs-function"><span class="hljs-keyword">func</span> <span class="hljs-title">index</span><span class="hljs-params">(w http.ResponseWriter, r *http.Request)</span></span> {
+    w.Write([]<span class="hljs-keyword">byte</span>(<span class="hljs-string">"OK"</span>))
+}</code>
+</pre>
+
+<p>有很多人不太喜欢中间件的设计模式，不过我还是慢喜欢的。</p>
+<div class="extra-hatom-entry-title">
+    <span class="entry-title">Go语言的Http 中间件实现</span></div>
