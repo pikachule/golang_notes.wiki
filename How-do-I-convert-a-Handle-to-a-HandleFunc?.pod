@@ -1,0 +1,21 @@
+```
+https://stackoverflow.com/questions/27614932/how-do-i-convert-a-handle-to-a-handlefunc
+github.com/dchest/captcha
+github.com/gorilla/mux
+```
+<div class="post-text" itemprop="text"><p>ou can convert the <a href="http://godoc.org/net/http#Handler" rel="nofollow">http.Handler</a> <code>h</code> to a <a href="http://godoc.org/net/http#HandlerFunc" rel="nofollow">http.HandlerFunc</a> using the <a href="https://golang.org/ref/spec#Method_expressions" rel="nofollow">method expression</a>:</p>
+
+<pre class="lang-golang prettyprint prettyprinted" style=""><code><span class="pln">h</span><span class="pun">.</span><span class="typ">ServeHTTP</span></code></pre>
+
+<p>Instead of converting to a HandlerFunc, you can register the Handler directly using the route <a href="http://godoc.org/github.com/gorilla/mux#Route.Handler" rel="nofollow">Handler</a> method:</p>
+
+<pre class="lang-golang prettyprint prettyprinted" style=""><code><span class="pln">router</span><span class="pun">.</span><span class="typ">Methods</span><span class="pun">(</span><span class="str">"GET"</span><span class="pun">).</span><span class="typ">Path</span><span class="pun">(</span><span class="str">"/captcha/"</span><span class="pun">).</span><span class="typ">Handler</span><span class="pun">(</span><span class="pln">captcha</span><span class="pun">.</span><span class="typ">Server</span><span class="pun">(</span><span class="pln">captcha</span><span class="pun">.</span><span class="typ">StdWidth</span><span class="pun">,</span><span class="pln"> captcha</span><span class="pun">.</span><span class="typ">StdHeight</span><span class="pun">))</span></code></pre>
+
+<p>Based on your comments and edits, I think you want a <a href="http://www.gorillatoolkit.org/pkg/mux#Route.PathPrefix" rel="nofollow">prefix match</a> instead of an exact match:</p>
+
+<pre class="lang-golang prettyprint prettyprinted" style=""><code><span class="pln">router</span><span class="pun">.</span><span class="typ">Methods</span><span class="pun">(</span><span class="str">"GET"</span><span class="pun">).</span><span class="typ">PathPrefix</span><span class="pun">(</span><span class="str">"/captcha/"</span><span class="pun">).</span><span class="typ">Handler</span><span class="pun">(</span><span class="pln">captcha</span><span class="pun">.</span><span class="typ">Server</span><span class="pun">(</span><span class="pln">captcha</span><span class="pun">.</span><span class="typ">StdWidth</span><span class="pun">,</span><span class="pln"> captcha</span><span class="pun">.</span><span class="typ">StdHeight</span><span class="pun">))</span></code></pre>
+    </div>
+    <table class="fw">
+    <tbody><tr>
+    <td class="vt">
+<div class="post-menu"><a href="/a/27615149" title="short permalink to this answer" class="short-link" id="link-post-27615149"></a></div></td></tr></tbody></table>
