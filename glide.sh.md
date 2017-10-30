@@ -12,11 +12,6 @@ glide get 获取单个包
 glide install 安装包
 glide update|up 更新包
 ```
-使用
-```
-glide get github.com/mattn/go-adodb
-glide get --all-dependencies -s -v github.com/mattn/go-adodb
-```
 ```
 go get github.com/Masterminds/glide
 ```
